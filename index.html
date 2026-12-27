@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Triângulo chroma</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: #0e0e10;
+    color: #f4f4f6;
+    font: 14px/1.4 system-ui, sans-serif;
+  }
+  main { width: min(420px, 100%); display: grid; gap: 16px; }
+  canvas {
+    width: 100%;
+    aspect-ratio: 1;
+    border: 1px solid #26262d;
+    border-radius: 12px;
+    background: repeating-conic-gradient(#17171b 0 25%, #1d1d22 0 50%) 0 0 / 24px 24px;
+  }
+  label { display: grid; gap: 4px; color: #9a9aa6; }
+  .row { display: flex; justify-content: space-between; gap: 8px; }
+  output { color: #f4f4f6; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: #8b6cff; }
+  select, button {
+    font: inherit;
+    color: #f4f4f6;
+    background: #1d1d22;
+    border: 1px solid #3a3a40;
+    border-radius: 8px;
+    padding: 8px 12px;
+  }
+  button { cursor: pointer; }
+  #export { background: #8b6cff; border-color: #8b6cff; color: #0e0e10; font-weight: 600; flex: 1; }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="view" aria-label="Pré-visualização do triângulo"></canvas>
+
+  <label>
+    <span class="row">Animação <output id="timeOut"></output></span>
+    <input id="time" type="range" min="0" max="12" step="0.01" value="0">
+  </label>
+
+  <label>
+    <span class="row">Brilho <output id="glowOut"></output></span>
+    <input id="glow" type="range" min="0" max="300" step="5" value="100">
+  </label>
+
+  <div class="row">
+    <button id="play" type="button">Rodar</button>
+    <select id="size" aria-label="Tamanho do PNG">
+      <option value="256">256 px</option>
+      <option value="512">512 px</option>
+      <option value="1024" selected>1024 px</option>
+      <option value="2048">2048 px</option>
+      <option value="4096">4096 px</option>
+    </select>
+    <button id="export" type="button">Exportar PNG</button>
+  </div>
+</main>
+
+<script>
+// Geometria, cores e tempos copiados de prism-hub/src/presentation/components/ui/pyramid-spin
+const SPECTRUM = ['#ff5b4f', '#ff9a1f', '#ffd84a', '#3ddc84', '#3aa0ff', '#8b6cff'];
+const SHAPE_PERIOD = 2.4;
+const COLOR_PERIOD = 6;
+const LOOP = 12;
+const STEPS = 24;
+
+const opacityTrack = (start, end) =>
+  [...start, ...Array(STEPS + 1 - start.length - end.length).fill(0.2), ...end];
+
+const OPACITY = {
+  edge2: opacityTrack([1, 0.94, 0.57], [0.57, 0.94, 1]),
+  base1: opacityTrack([1, 0.94, 0.57], []),
+  base2: opacityTrack([], [0.57, 0.94, 1]),
+};
+
+function sample(track, phase) {
+  const position = phase * STEPS;
+  const index = Math.floor(position);
+  const next = Math.min(index + 1, STEPS);
+  return track[index] + (track[next] - track[index]) * (position - index);
+}
+
+function edges(time) {
+  const phase = (time % SHAPE_PERIOD) / SHAPE_PERIOD;
+  const apex = [12, 2.78];
+  const c = [0, 1, 2, 3].map((i) => {
+    const angle = ((45 + 90 * i + 90 * phase) * Math.PI) / 180;
+    return [12 + 9.6 * Math.cos(angle), 17.615 + 3.595 * Math.sin(angle)];
+  });
+  return [
+    [apex, c[0]],
+    [apex, c[1]],
+    [apex, c[2], sample(OPACITY.edge2, phase)],
+    [apex, c[3]],
+    [c[0], c[1]],
+    [c[1], c[2], sample(OPACITY.base1, phase)],
+    [c[2], c[3], sample(OPACITY.base2, phase)],
+    [c[3], c[0]],
+  ];
+}
+
+function render(canvas, size, time, glow) {
+  canvas.width = canvas.height = size;
+
+  // margem para o brilho não ser cortado nas bordas
+  const margin = glow > 0 ? 2 + 2 * glow : 0;
+  const scale = size / (24 + 2 * margin);
+
+  const layer = document.createElement('canvas');
+  layer.width = layer.height = size;
+  const ctx = layer.getContext('2d');
+  ctx.scale(scale, scale);
+  ctx.translate(margin, margin);
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+
+  const turn = ((time % COLOR_PERIOD) / COLOR_PERIOD) * 2 * Math.PI;
+  const dx = 10 * (Math.cos(turn) - Math.sin(turn));
+  const dy = 10 * (Math.sin(turn) + Math.cos(turn));
+  const gradient = ctx.createLinearGradient(12 - dx, 12 - dy, 12 + dx, 12 + dy);
+  SPECTRUM.forEach((color, i) => gradient.addColorStop(i / (SPECTRUM.length - 1), color));
+  ctx.strokeStyle = gradient;
+
+  for (const [from, to, opacity = 1] of edges(time)) {
+    ctx.globalAlpha = opacity;
+    ctx.beginPath();
+    ctx.moveTo(...from);
+    ctx.lineTo(...to);
+    ctx.stroke();
+  }
+
+  const out = canvas.getContext('2d');
+  if (glow > 0) {
+    // no hub: drop-shadow de 3px num ícone de 52px, violeta a 35%
+    const blur = (3 / 52) * 24 * scale * glow;
+    out.filter = `drop-shadow(0 0 ${blur}px rgba(139, 108, 255, ${Math.min(1, 0.35 * glow)}))`;
+  }
+  out.drawImage(layer, 0, 0);
+}
+
+const $ = (id) => document.getElementById(id);
+const view = $('view');
+let playing = false;
+let last = 0;
+
+function draw() {
+  const time = Number($('time').value);
+  const glow = Number($('glow').value) / 100;
+  $('timeOut').textContent = `${time.toFixed(2)} s`;
+  $('glowOut').textContent = `${$('glow').value}%`;
+  render(view, Math.round(view.clientWidth * devicePixelRatio) || 840, time, glow);
+}
+
+function tick(now) {
+  if (!playing) return;
+  $('time').value = (Number($('time').value) + (now - last) / 1000) % LOOP;
+  last = now;
+  draw();
+  requestAnimationFrame(tick);
+}
+
+function setPlaying(value) {
+  playing = value;
+  $('play').textContent = value ? 'Pausar' : 'Rodar';
+  if (!value) return;
+  last = performance.now();
+  requestAnimationFrame(tick);
+}
+
+$('play').addEventListener('click', () => setPlaying(!playing));
+$('time').addEventListener('input', () => { setPlaying(false); draw(); });
+$('glow').addEventListener('input', draw);
+addEventListener('resize', draw);
+
+$('export').addEventListener('click', () => {
+  const canvas = document.createElement('canvas');
+  const size = Number($('size').value);
+  render(canvas, size, Number($('time').value), Number($('glow').value) / 100);
+  canvas.toBlob((blob) => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `triangulo-chroma-${size}.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+});
+
+draw();
+</script>
+</body>
+</html>
